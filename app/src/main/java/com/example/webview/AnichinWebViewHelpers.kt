@@ -112,7 +112,48 @@ object AnichinWebViewHelpers {
         "safelinku"
     )
 
-    private val videoStreamExtensions = listOf(".m3u8", ".mpd", ".ts", ".mp4", ".webm", ".mkv")
+    private val blockedVideoAdKeywords = listOf(
+        "imasdk.googleapis.com",
+        "ima3.js",
+        "pubads.g.doubleclick",
+        "amazon-adsystem",
+        "smartadserver",
+        "adform.net",
+        "openx.net",
+        "casalemedia",
+        "spotxchange",
+        "spotx.tv",
+        "springserve",
+        "connatix",
+        "teads.tv",
+        "adsrvr.org",
+        "serving-sys",
+        "moatads",
+        "innovid.com",
+        "fwmrm.net",
+        "adap.tv",
+        "brightroll",
+        "tremorhub",
+        "unruly",
+        "vidazoo",
+        "aniview",
+        "jwpltx.com",
+        "videojs-ima",
+        "/gpt.js",
+        "/vast",
+        "/vmap",
+        "vast.xml",
+        "vmap.xml",
+        "adtag=",
+        "ad_tag=",
+        "preroll",
+        "midroll",
+        "ad-delivery",
+        "adunit",
+        "dm-event.net"
+    )
+
+    private val videoStreamExtensions = listOf(".m3u8", ".mpd", ".ts", ".mp4", ".webm", ".mkv", ".vtt", ".srt")
 
     private val trustedNavigationHosts = listOf(
         "anichin.moe",
@@ -293,15 +334,156 @@ object AnichinWebViewHelpers {
         """.trimIndent()
     }
 
+    private fun buildVideoPlayerShieldScript(enableAdShield: Boolean): String {
+        return """
+        (function() {
+          try {
+            if (!($enableAdShield)) return;
+            var host = (location.hostname || '').toLowerCase();
+            if (!host || host.indexOf('anichin.moe') !== -1) return;
+            if (host.indexOf('cloudflare') !== -1 || host.indexOf('turnstile') !== -1) return;
+            if (location.pathname && location.pathname.indexOf('/cdn-cgi/') === 0) return;
+
+            var isEmbedded = false;
+            try { isEmbedded = (window.self !== window.top); } catch (e) { isEmbedded = true; }
+            if (!isEmbedded) return;
+
+            // Blokir pop-up window.open dari dalam iframe pemutar video
+            if (!window.__anichinPlayerPopupBlocked) {
+              window.__anichinPlayerPopupBlocked = true;
+              window.open = function() { return null; };
+            }
+
+            var styleId = 'anichin-player-ad-clean';
+            function ensurePlayerStyles() {
+              var root = document.head || document.documentElement;
+              if (!root || document.getElementById(styleId)) return;
+              var st = document.createElement('style');
+              st.id = styleId;
+              st.textContent =
+                '.video-ads,.ytp-ad-module,.ytp-ad-overlay-container,.ytp-ad-player-overlay,' +
+                '.vjs-ad-overlay,.jw-plugin-googima,.jw-ad,.ima-ad-container,.ad-overlay,' +
+                '.pause-ad,.player-ad,.preroll,.midroll,[class*="preroll"],[class*="midroll"],' +
+                '[class*="vast-"],[class*="ad-overlay"],[class*="pause-ad"],[class*="popunder"],' +
+                '[id*="ima_"],[id*="floatads"],.floatads,.floating-ad,.sticky-ad' +
+                '{display:none!important;visibility:hidden!important;pointer-events:none!important;width:0!important;height:0!important;}';
+              root.appendChild(st);
+            }
+
+            var skipSelectors =
+              '.ytp-ad-skip-button,.ytp-skip-ad-button,.videoAdUiSkipButton,' +
+              '.jw-skip,.skip-ad,.skip-button,[class*="skip-ad"],[class*="skipad"]';
+
+            var overlaySelectors =
+              '.video-ads,.ytp-ad-overlay-container,.ima-ad-container,.ad-overlay,' +
+              '.pause-ad,.player-ad,.preroll,.midroll,[class*="ad-overlay"],' +
+              '[class*="pause-ad"],[class*="popunder"],#floatads,.floatads';
+
+            function cleanPlayer() {
+              try {
+                if ((document.title || '').toLowerCase().indexOf('just a moment') !== -1) return;
+                ensurePlayerStyles();
+
+                // Klik tombol skip iklan jika muncul
+                document.querySelectorAll(skipSelectors).forEach(function(btn) {
+                  if (btn.offsetParent !== null) {
+                    btn.click();
+                  }
+                });
+
+                // Hapus overlay iklan di atas pemutar video
+                document.querySelectorAll(overlaySelectors).forEach(function(el) {
+                  el.remove();
+                });
+
+                // Lewati cepat video iklan hanya jika container secara eksplisit menandai mode iklan
+                var adPlaying = document.querySelector(
+                  '.ad-showing,.vjs-ad-playing,.jw-flag-ads,[data-is-ad="true"]'
+                );
+                if (adPlaying) {
+                  adPlaying.querySelectorAll('video').forEach(function(v) {
+                    v.muted = true;
+                    if (isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.1) {
+                      v.currentTime = v.duration;
+                    }
+                  });
+                }
+
+                // Hapus overlay klik transparan layar penuh yang membajak ketukan tombol Play
+                var vw = window.innerWidth || 0;
+                var vh = window.innerHeight || 0;
+                if (vw > 0 && vh > 0) {
+                  document.querySelectorAll('a, div').forEach(function(el) {
+                    if (el.tagName === 'DIV' && el.querySelector('video, button, iframe, [role="button"], .vjs-play-control, .jw-icon-playback')) {
+                      return;
+                    }
+                    var st = window.getComputedStyle(el);
+                    if ((st.position === 'fixed' || st.position === 'absolute') &&
+                        parseInt(st.zIndex || '0', 10) >= 90) {
+                      var rect = el.getBoundingClientRect();
+                      var isFull = rect.width >= vw * 0.6 && rect.height >= vh * 0.55;
+                      var isClear = st.opacity === '0' ||
+                        st.backgroundColor === 'rgba(0, 0, 0, 0)' ||
+                        st.backgroundColor === 'transparent';
+                      if (isFull && isClear && (el.textContent || '').trim().length < 16) {
+                        el.remove();
+                      }
+                    }
+                  });
+                }
+              } catch (e) {}
+            }
+
+            ensurePlayerStyles();
+            cleanPlayer();
+
+            if (!window.__anichinPlayerObserver) {
+              var timer = null;
+              var attach = function() {
+                if (window.__anichinPlayerObserver || !document.documentElement) return;
+                window.__anichinPlayerObserver = new MutationObserver(function() {
+                  if (timer) return;
+                  timer = setTimeout(function() {
+                    timer = null;
+                    cleanPlayer();
+                  }, 150);
+                });
+                window.__anichinPlayerObserver.observe(document.documentElement, {
+                  childList: true,
+                  subtree: true,
+                  attributes: true,
+                  attributeFilter: ['class', 'style']
+                });
+              };
+              if (document.documentElement) {
+                attach();
+              } else {
+                document.addEventListener('DOMContentLoaded', attach, { once: true });
+              }
+              document.addEventListener('DOMContentLoaded', cleanPlayer, { once: true });
+            }
+          } catch (e) {}
+        })();
+        """.trimIndent()
+    }
+
     fun installDocumentStartShield(webView: WebView, adShieldEnabled: Boolean) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-        val script = buildEarlyCleanupScript(adShieldEnabled)
+        val siteScript = buildEarlyCleanupScript(adShieldEnabled)
         val rules = setOf("https://anichin.moe", "https://*.anichin.moe")
         runCatching {
-            WebViewCompat.addDocumentStartJavaScript(webView, script, rules)
+            WebViewCompat.addDocumentStartJavaScript(webView, siteScript, rules)
         }.onFailure {
             runCatching {
-                WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("https://anichin.moe"))
+                WebViewCompat.addDocumentStartJavaScript(webView, siteScript, setOf("https://anichin.moe"))
+            }
+        }
+
+        // Pasang perisai iklan ringan juga ke dalam iframe pemutar video lintas-domain
+        if (adShieldEnabled) {
+            val playerScript = buildVideoPlayerShieldScript(true)
+            runCatching {
+                WebViewCompat.addDocumentStartJavaScript(webView, playerScript, setOf("https://*"))
             }
         }
     }
@@ -464,12 +646,13 @@ object AnichinWebViewHelpers {
         val path = runCatching { Uri.parse(lower).path.orEmpty() }.getOrDefault("")
         if (lower.contains("/cdn-cgi/")) return false
         if (securityVerificationHosts.any { host.contains(it) }) return false
-        // Jangan pernah memblokir file streaming video asli
+        // Jangan pernah memblokir file streaming video atau subtitle asli
         if (videoStreamExtensions.any { path.endsWith(it) }) return false
         if (host.endsWith("anichin.moe")) {
             return path.contains("/ads/") || path.contains("popunder")
         }
-        return blockedPopupKeywords.any { lower.contains(it) }
+        return blockedPopupKeywords.any { lower.contains(it) } ||
+            blockedVideoAdKeywords.any { lower.contains(it) }
     }
 
     fun isAllowedWebScheme(url: String): Boolean {
