@@ -44,6 +44,7 @@ data class BrowserUiState(
     val progress: Int = 0,
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
+    val isVerifyingSecurity: Boolean = false,
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
     val isSecure: Boolean = true,
@@ -125,6 +126,7 @@ class AnichinViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 hasError = false,
                 errorDescription = "",
+                isVerifyingSecurity = false,
                 activeCategoryId = matchedCat ?: it.activeCategoryId
             )
         }
@@ -134,12 +136,14 @@ class AnichinViewModel(application: Application) : AndroidViewModel(application)
     fun onPageStarted(url: String, canGoBack: Boolean, canGoForward: Boolean) {
         val matchedCat = AnichinWebViewHelpers.quickCategories
             .firstOrNull { it.url != null && url.equals(it.url, ignoreCase = true) }?.id
+        val verifying = AnichinWebViewHelpers.isSecurityVerificationPage(url, null)
         _browserState.update {
             it.copy(
                 currentUrl = url,
                 isLoading = true,
                 hasError = false,
                 errorDescription = "",
+                isVerifyingSecurity = verifying,
                 isSecure = url.startsWith("https://", ignoreCase = true),
                 canGoBack = canGoBack,
                 canGoForward = canGoForward,
@@ -150,19 +154,21 @@ class AnichinViewModel(application: Application) : AndroidViewModel(application)
 
     fun onPageFinished(url: String, title: String, canGoBack: Boolean, canGoForward: Boolean) {
         val cleanTitle = title.ifBlank { "Anichin" }
+        val verifying = AnichinWebViewHelpers.isSecurityVerificationPage(url, cleanTitle)
         _browserState.update {
             it.copy(
                 currentUrl = url,
                 pageTitle = cleanTitle,
                 isLoading = false,
                 isRefreshing = false,
+                isVerifyingSecurity = verifying,
                 progress = 100,
                 isSecure = url.startsWith("https://", ignoreCase = true),
                 canGoBack = canGoBack,
                 canGoForward = canGoForward
             )
         }
-        if (url.startsWith("https://") || url.startsWith("http://")) {
+        if (!verifying && (url.startsWith("https://") || url.startsWith("http://"))) {
             viewModelScope.launch {
                 historyDao.upsert(
                     WatchHistoryEntity(
@@ -187,7 +193,13 @@ class AnichinViewModel(application: Application) : AndroidViewModel(application)
 
     fun onTitleReceived(title: String) {
         if (title.isNotBlank()) {
-            _browserState.update { it.copy(pageTitle = title) }
+            _browserState.update { state ->
+                val verifying = AnichinWebViewHelpers.isSecurityVerificationPage(state.currentUrl, title)
+                state.copy(
+                    pageTitle = title,
+                    isVerifyingSecurity = verifying
+                )
+            }
         }
     }
 

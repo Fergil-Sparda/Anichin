@@ -45,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -60,6 +61,7 @@ import com.example.ui.AnichinViewModel
 import com.example.ui.components.AnichinWebViewContainer
 import com.example.ui.components.BookmarksSheet
 import com.example.ui.components.OfflineErrorView
+import com.example.ui.components.SecurityVerificationBanner
 import com.example.ui.components.SettingsSheet
 import com.example.ui.components.TopNavHeader
 import com.example.ui.components.UpdatesSheet
@@ -392,6 +394,15 @@ private fun AnichinMainScreen(
                                 }
                             },
                             onOpenBookmarks = { showBookmarksSheet = true }
+                        )
+                    } else {
+                        SecurityVerificationBanner(
+                            visible = browserState.isVerifyingSecurity && customVideoView == null,
+                            onRetry = {
+                                webViewRef?.settings?.cacheMode = WebSettings.LOAD_DEFAULT
+                                webViewRef?.reload()
+                            },
+                            modifier = Modifier.align(Alignment.BottomCenter)
                         )
                     }
                 }

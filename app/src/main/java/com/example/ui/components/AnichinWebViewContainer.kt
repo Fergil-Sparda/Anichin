@@ -144,16 +144,19 @@ fun AnichinWebViewContainer(
                         return super.shouldInterceptRequest(view, request)
                     }
 
+                    private var mainFrameUrl: String = initialUrl
+
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                         super.onPageStarted(view, url, favicon)
                         if (url != null && view != null) {
+                            mainFrameUrl = url
                             onPageStarted(url, view.canGoBack(), view.canGoForward())
                         }
                     }
 
                     override fun onPageCommitVisible(view: WebView?, url: String?) {
                         super.onPageCommitVisible(view, url)
-                        if (view != null) {
+                        if (view != null && !AnichinWebViewHelpers.isSecurityVerificationPage(url, view.title)) {
                             val enableDark = currentDarkTheme[0] && currentSettings[0].webDarkModeEnabled
                             AnichinWebViewHelpers.injectDarkModePolish(view, enableDark)
                         }
@@ -162,9 +165,13 @@ fun AnichinWebViewContainer(
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         if (view != null && url != null) {
-                            val enableDark = currentDarkTheme[0] && currentSettings[0].webDarkModeEnabled
-                            AnichinWebViewHelpers.injectDarkModePolish(view, enableDark)
-                            AnichinWebViewHelpers.injectAdCleanup(view, currentSettings[0].adShieldEnabled)
+                            val isVerifying = AnichinWebViewHelpers.isSecurityVerificationPage(url, view.title)
+                            AnichinWebViewHelpers.flushCookies()
+                            if (!isVerifying) {
+                                val enableDark = currentDarkTheme[0] && currentSettings[0].webDarkModeEnabled
+                                AnichinWebViewHelpers.injectDarkModePolish(view, enableDark)
+                                AnichinWebViewHelpers.injectAdCleanup(view, currentSettings[0].adShieldEnabled)
+                            }
                             onPageFinished(url, view.title.orEmpty(), view.canGoBack(), view.canGoForward())
                         }
                     }
@@ -178,6 +185,25 @@ fun AnichinWebViewContainer(
                         if (request?.isForMainFrame == true) {
                             val desc = error?.description?.toString() ?: "Gagal memuat halaman"
                             onPageError(desc)
+                        }
+                    }
+
+                    override fun onReceivedSslError(
+                        view: WebView?,
+                        handler: android.webkit.SslErrorHandler?,
+                        error: android.net.http.SslError?
+                    ) {
+                        // Selalu batalkan koneksi dengan sertifikat SSL tidak valid demi keamanan.
+                        handler?.cancel()
+                        val failingUrl = error?.url.orEmpty()
+                        val isMainFrame = failingUrl.isNotBlank() && (
+                            failingUrl == mainFrameUrl ||
+                                failingUrl.trimEnd('/') == mainFrameUrl.trimEnd('/')
+                            )
+                        if (isMainFrame) {
+                            onPageError(
+                                "Sertifikat keamanan SSL tidak dapat diverifikasi. Periksa tanggal/jam perangkat atau jaringan Anda."
+                            )
                         }
                     }
 
@@ -246,6 +272,8 @@ fun AnichinWebViewContainer(
                 swipeRefresh.isRefreshing = isRefreshing
             }
             val webView = webViewHolder[0] ?: return@AndroidView
+            val isVerifying = AnichinWebViewHelpers.isSecurityVerificationPage(webView.url, webView.title)
+            swipeRefresh.isEnabled = !isVerifying && webView.scrollY == 0 && !webView.canScrollVertically(-1)
             webView.setBackgroundColor(webBackgroundColor)
             AnichinWebViewHelpers.applyCacheStrategy(
                 webView.settings,
@@ -253,7 +281,7 @@ fun AnichinWebViewContainer(
                 isOnline
             )
             val enableDark = isDarkTheme && settings.webDarkModeEnabled
-            if (lastAppliedDark[0] != enableDark) {
+            if (!isVerifying && lastAppliedDark[0] != enableDark) {
                 lastAppliedDark[0] = enableDark
                 AnichinWebViewHelpers.applyDarkModeSupport(webView.settings, enableDark)
                 AnichinWebViewHelpers.injectDarkModePolish(webView, enableDark)

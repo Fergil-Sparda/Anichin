@@ -31,12 +31,6 @@ object AnichinWebViewHelpers {
         QuickCategory("bookmarks", "Bookmark", null)
     )
 
-    private val defaultMobileUserAgent =
-        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-
-    private val desktopUserAgent =
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-
     private val blockedPopupKeywords = listOf(
         "popads",
         "popcash",
@@ -61,6 +55,48 @@ object AnichinWebViewHelpers {
         "directlink"
     )
 
+    private val securityVerificationHosts = listOf(
+        "challenges.cloudflare.com",
+        "cloudflare.com",
+        "turnstile"
+    )
+
+    private fun buildConsistentUserAgent(webView: WebView, desktopMode: Boolean): String {
+        val systemUa = runCatching {
+            WebSettings.getDefaultUserAgent(webView.context)
+        }.getOrDefault("")
+        if (systemUa.isBlank()) {
+            return webView.settings.userAgentString.orEmpty()
+        }
+        if (desktopMode) {
+            val chromeVersion = Regex("""Chrome/([0-9.]+)""")
+                .find(systemUa)?.groupValues?.getOrNull(1) ?: "130.0.0.0"
+            return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeVersion Safari/537.36"
+        }
+        // Gunakan versi Chromium asli perangkat agar konsisten dengan TLS/Client Hints saat verifikasi otomatis.
+        return systemUa
+            .replace("; wv)", ")")
+            .replace(Regex("""Version/[0-9.]+\s*"""), "")
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim()
+    }
+
+    fun isSecurityVerificationPage(url: String?, title: String?): Boolean {
+        val lowerUrl = url.orEmpty().lowercase()
+        val lowerTitle = title.orEmpty().lowercase()
+        return lowerUrl.contains("/cdn-cgi/challenge-platform") ||
+            lowerUrl.contains("challenges.cloudflare.com") ||
+            lowerUrl.contains("__cf_chl_") ||
+            lowerTitle.contains("just a moment") ||
+            lowerTitle.contains("performing security verification") ||
+            lowerTitle.contains("attention required") ||
+            lowerTitle.contains("checking your browser")
+    }
+
+    fun flushCookies() {
+        runCatching { CookieManager.getInstance().flush() }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun configureWebViewSettings(
         webView: WebView,
@@ -83,7 +119,7 @@ object AnichinWebViewHelpers {
         ws.allowFileAccess = false
         ws.allowContentAccess = false
         ws.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-        ws.userAgentString = if (settings.desktopModeEnabled) desktopUserAgent else defaultMobileUserAgent
+        ws.userAgentString = buildConsistentUserAgent(webView, settings.desktopModeEnabled)
 
         applyCacheStrategy(ws, settings.cacheStrategy, isOnline)
         applyDarkModeSupport(ws, isDarkTheme && settings.webDarkModeEnabled)
@@ -91,6 +127,7 @@ object AnichinWebViewHelpers {
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(webView, true)
+            flush()
         }
     }
 
@@ -174,6 +211,8 @@ object AnichinWebViewHelpers {
         val lower = url.lowercase()
         val host = runCatching { Uri.parse(lower).host.orEmpty() }.getOrDefault("")
         if (host.endsWith("anichin.moe")) return false
+        if (lower.contains("/cdn-cgi/")) return false
+        if (securityVerificationHosts.any { host.contains(it) }) return false
         return blockedPopupKeywords.any { lower.contains(it) }
     }
 

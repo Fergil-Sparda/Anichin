@@ -8,6 +8,7 @@ on:
     paths:
       - apk-distribution/app-debug.apk
       - apk-distribution/app-debug.apk.sha256
+      - .github/workflows/publish-apk.yml
   workflow_dispatch:
 
 permissions:
@@ -60,22 +61,65 @@ jobs:
           echo "apk_human=${APK_HUMAN}" >> "$GITHUB_OUTPUT"
           echo "apk_sha256=${ACTUAL_SHA256}" >> "$GITHUB_OUTPUT"
 
+      - name: Resolve app name and version for release asset
+        id: meta
+        run: |
+          set -euo pipefail
+
+          RAW_APP_NAME=$(grep -oP '<string\s+name="app_name">\K[^<]+' app/src/main/res/values/strings.xml | head -n 1 || true)
+          APP_NAME=$(echo "${RAW_APP_NAME:-Anichin}" | sed -E 's/[^A-Za-z0-9._-]+/-/g; s/^-+|-+$//g')
+          if [ -z "$APP_NAME" ]; then
+            APP_NAME="Anichin"
+          fi
+
+          VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1 || true)
+          if [ -z "$VERSION_NAME" ]; then
+            VERSION_NAME="1.0"
+          fi
+          SAFE_VERSION=$(echo "$VERSION_NAME" | sed -E 's/[^A-Za-z0-9._-]+/-/g; s/^-+|-+$//g')
+
+          VERSION_CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts | head -n 1 || true)
+          VERSION_CODE="${VERSION_CODE:-1}"
+
+          ASSET_NAME="${APP_NAME}-v${SAFE_VERSION}.apk"
+          TAG_NAME="v${SAFE_VERSION}-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+
+          echo "app_name=${RAW_APP_NAME:-Anichin}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "asset_name=${ASSET_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub Release and upload APK
         id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: debug-apk-build-${{ github.run_number }}-${{ github.run_attempt }}
+          APP_NAME: ${{ steps.meta.outputs.app_name }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          ASSET_NAME: ${{ steps.meta.outputs.asset_name }}
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
           APK_BYTES: ${{ steps.verify.outputs.apk_bytes }}
           APK_HUMAN: ${{ steps.verify.outputs.apk_human }}
           APK_SHA256: ${{ steps.verify.outputs.apk_sha256 }}
         run: |
           set -euo pipefail
 
-          RELEASE_NOTES=$(cat <<EOF
-          Prebuilt debug APK for **Anichin** (\`com.aistudio.anichin.krvwpx\`).
+          # Salin sementara ke nama aset sesuai nama aplikasi & versi tanpa mengubah biner APK
+          cp "apk-distribution/app-debug.apk" "${ASSET_NAME}"
+          SRC_HASH=$(sha256sum "apk-distribution/app-debug.apk" | awk '{print $1}')
+          COPY_HASH=$(sha256sum "${ASSET_NAME}" | awk '{print $1}')
+          if [ "$SRC_HASH" != "$COPY_HASH" ]; then
+            echo "::error::Checksum salinan aset tidak cocok."
+            exit 1
+          fi
 
+          RELEASE_NOTES=$(cat <<EOF
+          Prebuilt debug APK for **${APP_NAME}** (\`com.aistudio.anichin.krvwpx\`).
+
+          - **Version:** \`v${VERSION_NAME}\` (versionCode \`${VERSION_CODE}\`)
           - **Tag:** \`${TAG_NAME}\`
-          - **Asset:** \`app-debug.apk\`
+          - **Asset:** \`${ASSET_NAME}\`
           - **Size:** ${APK_HUMAN} (${APK_BYTES} bytes)
           - **SHA-256:** \`${APK_SHA256}\`
           - **Variant:** Debug APK (signed with Android Debug key for testing; not a Play Store production release)
@@ -83,22 +127,27 @@ jobs:
           )
 
           gh release create "$TAG_NAME" \
-            "apk-distribution/app-debug.apk#app-debug.apk" \
-            --title "Anichin Debug APK (${TAG_NAME})" \
+            "${ASSET_NAME}" \
+            --title "${APP_NAME} v${VERSION_NAME} (Build #${GITHUB_RUN_NUMBER})" \
             --notes "$RELEASE_NOTES" \
             --latest
 
-          RELEASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG_NAME}"
-          DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/app-debug.apk"
+          rm -f "${ASSET_NAME}"
 
-          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          RELEASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG_NAME}"
+          DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/${ASSET_NAME}"
+
           echo "release_url=${RELEASE_URL}" >> "$GITHUB_OUTPUT"
           echo "direct_url=${DIRECT_URL}" >> "$GITHUB_OUTPUT"
 
       - name: Write publish summary
         if: success()
         env:
-          TAG_NAME: ${{ steps.release.outputs.tag_name }}
+          APP_NAME: ${{ steps.meta.outputs.app_name }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          ASSET_NAME: ${{ steps.meta.outputs.asset_name }}
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
           RELEASE_URL: ${{ steps.release.outputs.release_url }}
           DIRECT_URL: ${{ steps.release.outputs.direct_url }}
           APK_BYTES: ${{ steps.verify.outputs.apk_bytes }}
@@ -111,13 +160,15 @@ jobs:
             echo "| Field | Value |"
             echo "| --- | --- |"
             echo "| Status | SUCCESSFUL |"
-            echo "| Application | Anichin |"
+            echo "| Application | ${APP_NAME} |"
             echo "| Application ID | \`com.aistudio.anichin.krvwpx\` |"
+            echo "| Version | \`v${VERSION_NAME}\` (code \`${VERSION_CODE}\`) |"
             echo "| Release Tag | \`${TAG_NAME}\` |"
+            echo "| Asset Name | \`${ASSET_NAME}\` |"
             echo "| APK Size | ${APK_HUMAN} (${APK_BYTES} bytes) |"
             echo "| SHA-256 | \`${APK_SHA256}\` |"
             echo "| Release Page | [Open Release](${RELEASE_URL}) |"
-            echo "| Direct Download | [Download app-debug.apk](${DIRECT_URL}) |"
+            echo "| Direct Download | [Download ${ASSET_NAME}](${DIRECT_URL}) |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Write failure summary
