@@ -35,7 +35,14 @@ object CacheUtils {
             webView?.clearFormData()
         }
         withContext(Dispatchers.IO) {
-            context.cacheDir?.deleteContentsRecursively()
+            context.cacheDir?.listFiles()?.forEach { child ->
+                // Biarkan folder cache/WebView dikelola internal oleh Chromium via clearCache(true).
+                if (child.name.equals("WebView", ignoreCase = true)) return@forEach
+                if (child.isDirectory) {
+                    child.deleteContentsRecursively()
+                }
+                runCatching { child.delete() }
+            }
         }
     }
 

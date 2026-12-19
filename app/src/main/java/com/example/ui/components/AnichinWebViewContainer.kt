@@ -104,15 +104,15 @@ fun AnichinWebViewContainer(
                         request: WebResourceRequest?
                     ): Boolean {
                         val reqUrl = request?.url?.toString() ?: return false
-                        val adShield = currentSettings[0].adShieldEnabled
 
-                        if (AnichinWebViewHelpers.isBlockedPopupUrl(reqUrl, adShield)) {
+                        if (AnichinWebViewHelpers.isBlockedPopupUrl(reqUrl, currentSettings[0].adShieldEnabled)) {
                             onPopupBlocked()
                             return true
                         }
 
                         if (!AnichinWebViewHelpers.isAllowedWebScheme(reqUrl)) {
-                            if (adShield && !request.hasGesture()) {
+                            // Block sneaky auto-redirects to unknown schemes when ad shield is on
+                            if (currentSettings[0].adShieldEnabled && !request.hasGesture()) {
                                 onPopupBlocked()
                                 return true
                             }
@@ -121,16 +121,6 @@ fun AnichinWebViewContainer(
                                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 ctx.startActivity(intent)
                             }
-                            return true
-                        }
-
-                        // Blokir pengalihan otomatis / pop-up ke domain asing yang tidak tepercaya
-                        if (adShield &&
-                            request.isForMainFrame &&
-                            !AnichinWebViewHelpers.isTrustedNavigationUrl(reqUrl) &&
-                            (!request.hasGesture() || request.isRedirect)
-                        ) {
-                            onPopupBlocked()
                             return true
                         }
                         return false
@@ -169,7 +159,6 @@ fun AnichinWebViewContainer(
                         if (view != null && !AnichinWebViewHelpers.isSecurityVerificationPage(url, view.title)) {
                             val enableDark = currentDarkTheme[0] && currentSettings[0].webDarkModeEnabled
                             AnichinWebViewHelpers.injectDarkModePolish(view, enableDark)
-                            AnichinWebViewHelpers.injectAdCleanup(view, currentSettings[0].adShieldEnabled)
                             AnichinWebViewHelpers.injectLayoutCleanup(view)
                         }
                     }
@@ -257,53 +246,10 @@ fun AnichinWebViewContainer(
                     override fun onHideCustomView() {
                         onHideCustomView()
                     }
-
-                    override fun onCreateWindow(
-                        view: WebView?,
-                        isDialog: Boolean,
-                        isUserGesture: Boolean,
-                        resultMsg: android.os.Message?
-                    ): Boolean {
-                        val adShield = currentSettings[0].adShieldEnabled
-                        if (adShield) {
-                            // Periksa target tautan tab baru; hanya izinkan domain anichin.moe/tepercaya di tab yang sama.
-                            val hitUrl = view?.hitTestResult?.extra.orEmpty()
-                            if (hitUrl.isNotBlank() &&
-                                !AnichinWebViewHelpers.isBlockedPopupUrl(hitUrl, true) &&
-                                AnichinWebViewHelpers.isTrustedNavigationUrl(hitUrl) &&
-                                isUserGesture
-                            ) {
-                                view?.loadUrl(hitUrl)
-                            } else {
-                                onPopupBlocked()
-                            }
-                            return false
-                        }
-                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                        val tempWebView = WebView(ctx).apply {
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(
-                                    popupView: WebView?,
-                                    request: WebResourceRequest?
-                                ): Boolean {
-                                    val targetUrl = request?.url?.toString()
-                                    if (!targetUrl.isNullOrBlank()) {
-                                        view?.loadUrl(targetUrl)
-                                    }
-                                    runCatching { popupView?.destroy() }
-                                    return true
-                                }
-                            }
-                        }
-                        transport.webView = tempWebView
-                        resultMsg.sendToTarget()
-                        return true
-                    }
                 }
 
                 setOnScrollChangeListener { v, _, scrollY, _, _ ->
-                    val verifying = AnichinWebViewHelpers.isSecurityVerificationPage(url, title)
-                    swipeRefresh.isEnabled = !verifying && scrollY == 0 && !v.canScrollVertically(-1)
+                    swipeRefresh.isEnabled = scrollY == 0 && !v.canScrollVertically(-1)
                 }
 
                 loadUrl(initialUrl)
