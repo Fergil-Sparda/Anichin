@@ -56,6 +56,7 @@ fun AnichinWebViewContainer(
     val webViewHolder = remember { arrayOfNulls<WebView>(1) }
     val lastAppliedDark = remember { arrayOfNulls<Boolean>(1) }
     val lastAppliedDesktop = remember { arrayOfNulls<Boolean>(1) }
+    val lastAppliedAdShield = remember { arrayOfNulls<Boolean>(1) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -98,21 +99,27 @@ fun AnichinWebViewContainer(
                     isOnline = currentOnline[0]
                 )
 
+                // Pasang perisai iklan, pop-up & layout sebelum halaman mulai dimuat
+                AnichinWebViewHelpers.installDocumentStartShield(
+                    webView = this,
+                    adShieldEnabled = currentSettings[0].adShieldEnabled
+                )
+
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                         view: WebView?,
                         request: WebResourceRequest?
                     ): Boolean {
                         val reqUrl = request?.url?.toString() ?: return false
+                        val adShield = currentSettings[0].adShieldEnabled
 
-                        if (AnichinWebViewHelpers.isBlockedPopupUrl(reqUrl, currentSettings[0].adShieldEnabled)) {
+                        if (AnichinWebViewHelpers.isBlockedPopupUrl(reqUrl, adShield)) {
                             onPopupBlocked()
                             return true
                         }
 
                         if (!AnichinWebViewHelpers.isAllowedWebScheme(reqUrl)) {
-                            // Block sneaky auto-redirects to unknown schemes when ad shield is on
-                            if (currentSettings[0].adShieldEnabled && !request.hasGesture()) {
+                            if (adShield && !request.hasGesture()) {
                                 onPopupBlocked()
                                 return true
                             }
@@ -121,6 +128,16 @@ fun AnichinWebViewContainer(
                                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 ctx.startActivity(intent)
                             }
+                            return true
+                        }
+
+                        // Blokir pengalihan otomatis / pop-up ke domain asing yang tidak tepercaya
+                        if (adShield &&
+                            request.isForMainFrame &&
+                            !AnichinWebViewHelpers.isTrustedNavigationUrl(reqUrl) &&
+                            (!request.hasGesture() || request.isRedirect)
+                        ) {
+                            onPopupBlocked()
                             return true
                         }
                         return false
@@ -150,6 +167,10 @@ fun AnichinWebViewContainer(
                         super.onPageStarted(view, url, favicon)
                         if (url != null && view != null) {
                             mainFrameUrl = url
+                            if (!AnichinWebViewHelpers.isSecurityVerificationPage(url, view.title)) {
+                                AnichinWebViewHelpers.injectAdCleanup(view, currentSettings[0].adShieldEnabled)
+                                AnichinWebViewHelpers.injectLayoutCleanup(view)
+                            }
                             onPageStarted(url, view.canGoBack(), view.canGoForward())
                         }
                     }
@@ -159,6 +180,7 @@ fun AnichinWebViewContainer(
                         if (view != null && !AnichinWebViewHelpers.isSecurityVerificationPage(url, view.title)) {
                             val enableDark = currentDarkTheme[0] && currentSettings[0].webDarkModeEnabled
                             AnichinWebViewHelpers.injectDarkModePolish(view, enableDark)
+                            AnichinWebViewHelpers.injectAdCleanup(view, currentSettings[0].adShieldEnabled)
                             AnichinWebViewHelpers.injectLayoutCleanup(view)
                         }
                     }
@@ -246,10 +268,52 @@ fun AnichinWebViewContainer(
                     override fun onHideCustomView() {
                         onHideCustomView()
                     }
+
+                    override fun onCreateWindow(
+                        view: WebView?,
+                        isDialog: Boolean,
+                        isUserGesture: Boolean,
+                        resultMsg: android.os.Message?
+                    ): Boolean {
+                        val adShield = currentSettings[0].adShieldEnabled
+                        if (adShield) {
+                            val hitUrl = view?.hitTestResult?.extra.orEmpty()
+                            if (hitUrl.isNotBlank() &&
+                                !AnichinWebViewHelpers.isBlockedPopupUrl(hitUrl, true) &&
+                                AnichinWebViewHelpers.isTrustedNavigationUrl(hitUrl) &&
+                                isUserGesture
+                            ) {
+                                view?.loadUrl(hitUrl)
+                            } else {
+                                onPopupBlocked()
+                            }
+                            return false
+                        }
+                        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                        val tempWebView = WebView(ctx).apply {
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    popupView: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    val targetUrl = request?.url?.toString()
+                                    if (!targetUrl.isNullOrBlank()) {
+                                        view?.loadUrl(targetUrl)
+                                    }
+                                    runCatching { popupView?.destroy() }
+                                    return true
+                                }
+                            }
+                        }
+                        transport.webView = tempWebView
+                        resultMsg.sendToTarget()
+                        return true
+                    }
                 }
 
                 setOnScrollChangeListener { v, _, scrollY, _, _ ->
-                    swipeRefresh.isEnabled = scrollY == 0 && !v.canScrollVertically(-1)
+                    val verifying = AnichinWebViewHelpers.isSecurityVerificationPage(url, title)
+                    swipeRefresh.isEnabled = !verifying && scrollY == 0 && !v.canScrollVertically(-1)
                 }
 
                 loadUrl(initialUrl)
@@ -262,6 +326,7 @@ fun AnichinWebViewContainer(
 
             lastAppliedDark[0] = isDarkTheme && settings.webDarkModeEnabled
             lastAppliedDesktop[0] = settings.desktopModeEnabled
+            lastAppliedAdShield[0] = settings.adShieldEnabled
             swipeRefresh.addView(webView)
             webViewHolder[0] = webView
             onWebViewCreated(webView)
@@ -287,6 +352,14 @@ fun AnichinWebViewContainer(
                 lastAppliedDark[0] = enableDark
                 AnichinWebViewHelpers.applyDarkModeSupport(webView.settings, enableDark)
                 AnichinWebViewHelpers.injectDarkModePolish(webView, enableDark)
+            }
+            val desiredAdShield = settings.adShieldEnabled
+            if (lastAppliedAdShield[0] != desiredAdShield) {
+                lastAppliedAdShield[0] = desiredAdShield
+                AnichinWebViewHelpers.setLiveAdShieldState(webView, desiredAdShield)
+                if (desiredAdShield && !isVerifying) {
+                    AnichinWebViewHelpers.injectAdCleanup(webView, true)
+                }
             }
             val desiredDesktop = settings.desktopModeEnabled
             if (lastAppliedDesktop[0] != desiredDesktop) {
