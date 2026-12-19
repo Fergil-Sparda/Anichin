@@ -34,25 +34,96 @@ object AnichinWebViewHelpers {
     private val blockedPopupKeywords = listOf(
         "popads",
         "popcash",
+        "popmyads",
+        "popunder",
         "propellerads",
         "adsterra",
         "highperformanceformat",
+        "effectivegatecpm",
+        "profitableratecpm",
         "exoclick",
         "clickadu",
+        "clickadilla",
         "juicyads",
+        "hilltopads",
+        "monetag",
+        "galaksion",
+        "richads",
+        "evadav",
+        "pushub",
+        "adcash",
+        "admaven",
+        "adskeeper",
+        "bidgear",
+        "yllix",
+        "trafficjunky",
+        "trafficstars",
+        "plugrush",
+        "bidvertiser",
+        "mgid",
+        "taboola",
+        "outbrain",
+        "revcontent",
+        "doubleclick",
+        "googlesyndication",
+        "googleadservices",
+        "realsrv",
+        "magsrv",
+        "pemsrv",
+        "tsyndicate",
+        "syndication",
+        "acscdn",
+        "alwingulla",
+        "onmarshtompor",
+        "directlink",
+        "a-ads",
+        "coinzilla",
+        "bitmedia",
+        "histats",
+        "yandex.ru/ads",
         "bet365",
         "1xbet",
+        "parimatch",
+        "mostbet",
+        "melbet",
+        "sbobet",
         "slot",
         "gacor",
         "togel",
+        "judol",
+        "maxwin",
         "shorte.st",
         "adf.ly",
         "ouo.io",
-        "effectivegatecpm",
-        "profitableratecpm",
-        "realsrv",
-        "syndication.realsrv",
-        "directlink"
+        "shrinkme",
+        "linkvertise",
+        "sub2unlock",
+        "bc.vc",
+        "clk.sh",
+        "exe.io",
+        "cuty.io",
+        "fc.lc",
+        "safelinku"
+    )
+
+    private val trustedNavigationHosts = listOf(
+        "anichin.moe",
+        "challenges.cloudflare.com",
+        "cloudflare.com",
+        "ok.ru",
+        "odnoklassniki.ru",
+        "dailymotion.com",
+        "youtube.com",
+        "youtu.be",
+        "rumble.com",
+        "mega.nz",
+        "drive.google.com",
+        "blogger.com",
+        "mediafire.com",
+        "pixeldrain.com",
+        "archive.org",
+        "streamable.com",
+        "vimeo.com"
     )
 
     private val securityVerificationHosts = listOf(
@@ -60,6 +131,15 @@ object AnichinWebViewHelpers {
         "cloudflare.com",
         "turnstile"
     )
+
+    fun isTrustedNavigationUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        val host = runCatching { Uri.parse(lower).host.orEmpty() }.getOrDefault("")
+        if (host.isBlank()) return false
+        return trustedNavigationHosts.any { trusted ->
+            host == trusted || host.endsWith(".$trusted")
+        }
+    }
 
     private fun buildConsistentUserAgent(webView: WebView, desktopMode: Boolean): String {
         val systemUa = runCatching {
@@ -110,7 +190,7 @@ object AnichinWebViewHelpers {
         ws.loadsImagesAutomatically = true
         ws.mediaPlaybackRequiresUserGesture = false
         ws.javaScriptCanOpenWindowsAutomatically = false
-        ws.setSupportMultipleWindows(false)
+        ws.setSupportMultipleWindows(true)
         ws.useWideViewPort = true
         ws.loadWithOverviewMode = true
         ws.builtInZoomControls = true
@@ -193,13 +273,139 @@ object AnichinWebViewHelpers {
         val js = """
         (function() {
           try {
-            var id = 'anichin-ad-clean';
+            var styleId = 'anichin-ad-clean';
+            if (!document.getElementById(styleId)) {
+              var s = document.createElement('style');
+              s.id = styleId;
+              s.innerHTML = [
+                '.kln, .blox, .bixbox.ads, .floatads, #floatads, .float-ad, .floating-ad,',
+                '.sticky-ads, .sticky-ad, .overlay-ad, .popup-ad, .popunder, .ad-banner,',
+                '.top-ad, .bottom-ad, .adsbox, .adblock-notice, .iklan, #overplay,',
+                'ins.adsbygoogle, [id*="adsterra"], [id*="google_ads"], [id*="histats"],',
+                '[class*="popunder"], [class*="floating-ad"], [class*="sticky-ad"],',
+                '[class*="popup-ad"], [class*="ad-overlay"], [class*="ads-float"],',
+                'iframe[src*="adsterra"], iframe[src*="popads"], iframe[src*="exoclick"],',
+                'iframe[src*="propellerads"], iframe[src*="doubleclick"], iframe[src*="googlesyndication"] {',
+                '  display: none !important;',
+                '  visibility: hidden !important;',
+                '  pointer-events: none !important;',
+                '  width: 0 !important;',
+                '  height: 0 !important;',
+                '}'
+              ].join('\n');
+              (document.head || document.documentElement).appendChild(s);
+            }
+
+            if (!window.__anichinPopupShieldInstalled) {
+              window.__anichinPopupShieldInstalled = true;
+              var origOpen = window.open;
+              window.open = function(url, target, features) {
+                try {
+                  if (!url) return null;
+                  var u = String(url).toLowerCase();
+                  if (u.indexOf('anichin.moe') !== -1 || u.indexOf('cloudflare') !== -1) {
+                    return origOpen ? origOpen.call(window, url, target, features) : null;
+                  }
+                } catch (e) {}
+                return null;
+              };
+            }
+
+            var adSelectors = [
+              '.kln', '.bixbox.ads', '.floatads', '#floatads', '.float-ad',
+              '.floating-ad', '.sticky-ads', '.sticky-ad', '.overlay-ad',
+              '.popup-ad', '.popunder', '.ad-banner', '.iklan', '#overplay',
+              'ins.adsbygoogle', '[id*="adsterra"]', '[id*="google_ads"]',
+              '[class*="popunder"]', '[class*="floating-ad"]', '[class*="ad-overlay"]'
+            ].join(',');
+
+            function cleanAds() {
+              try {
+                document.querySelectorAll(adSelectors).forEach(function(el) {
+                  el.remove();
+                });
+                // Hapus overlay klik transparan layar penuh yang sering memicu iklan pop-up
+                var vw = window.innerWidth || 0;
+                var vh = window.innerHeight || 0;
+                document.querySelectorAll('a, div').forEach(function(el) {
+                  var st = window.getComputedStyle(el);
+                  if ((st.position === 'fixed' || st.position === 'absolute') && parseInt(st.zIndex || '0', 10) >= 9999) {
+                    var rect = el.getBoundingClientRect();
+                    var looksFullscreen = rect.width >= vw * 0.7 && rect.height >= vh * 0.6;
+                    var isTransparent = st.opacity === '0' || st.backgroundColor === 'rgba(0, 0, 0, 0)' || st.backgroundColor === 'transparent';
+                    var hasNoVideo = !el.querySelector('video, iframe[src*="ok.ru"], iframe[src*="dailymotion"], iframe[src*="youtube"], iframe[src*="rumble"]');
+                    if (looksFullscreen && isTransparent && hasNoVideo && el.textContent.trim().length < 20) {
+                      el.remove();
+                    }
+                  }
+                });
+              } catch (e) {}
+            }
+
+            cleanAds();
+
+            if (!window.__anichinAdObserver && document.documentElement) {
+              var timer = null;
+              window.__anichinAdObserver = new MutationObserver(function() {
+                if (timer) return;
+                timer = setTimeout(function() {
+                  timer = null;
+                  cleanAds();
+                }, 250);
+              });
+              window.__anichinAdObserver.observe(document.documentElement, {
+                childList: true,
+                subtree: true
+              });
+            }
+          } catch (e) {}
+        })();
+        """.trimIndent()
+        webView.evaluateJavascript(js, null)
+    }
+
+    fun injectLayoutCleanup(webView: WebView) {
+        val js = """
+        (function() {
+          try {
+            var id = 'anichin-layout-clean';
             if (!document.getElementById(id)) {
               var s = document.createElement('style');
               s.id = id;
-              s.innerHTML = '.kln, .bixbox.ads, [id*="adsterra"], [class*="popunder"], .floating-ad, .sticky-ads { display: none !important; }';
+              s.innerHTML = [
+                '.releases.blog,',
+                '.bloglist,',
+                '.bixbox:has(.releases.blog),',
+                '.bixbox:has(.bloglist),',
+                '#sidebar,',
+                '.sidebar,',
+                'aside#sidebar,',
+                'aside.sidebar {',
+                '  display: none !important;',
+                '}',
+                '.postbody {',
+                '  width: 100% !important;',
+                '  max-width: 100% !important;',
+                '  float: none !important;',
+                '  margin-right: 0 !important;',
+                '}'
+              ].join('\n');
               (document.head || document.documentElement).appendChild(s);
             }
+
+            var selectors = ['.releases.blog', '.bloglist', '#sidebar', '.sidebar', 'aside#sidebar', 'aside.sidebar'];
+            selectors.forEach(function(sel) {
+              document.querySelectorAll(sel).forEach(function(el) {
+                if (sel === '.releases.blog' || sel === '.bloglist') {
+                  var box = el.closest('.bixbox');
+                  if (box) {
+                    box.remove();
+                    return;
+                  }
+                }
+                el.remove();
+              });
+            });
           } catch (e) {}
         })();
         """.trimIndent()
