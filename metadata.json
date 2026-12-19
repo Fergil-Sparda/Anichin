@@ -1,0 +1,6 @@
+{
+  "name": "Anichin",
+  "description": "Aplikasi streaming anime & donghua anichin.moe dengan dark mode otomatis, cache lokal optimal, pull-to-refresh, dan notifikasi update episode terbaru.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
